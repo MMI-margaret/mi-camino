@@ -1,6 +1,6 @@
 /* Mi camino: guarda los archivos de la app para que abra sin conexión.
    Solo corre cuando la app se sirve desde internet con https (no dentro de Claude). */
-const CACHE = 'mi-camino-v1';
+const CACHE = 'mi-camino-v2';
 const ARCHIVOS = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png'];
 

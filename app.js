@@ -63,6 +63,7 @@
     candado: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     flecha: '<path d="M9 6l6 6-6 6"/>',
     atras: '<path d="M15 6l-6 6 6 6"/>',
+    descarga: '<path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
     nube: '<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z"/><path d="M9.5 13.5l2 2 3.5-3.5"/>',
     corazon: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
     campana: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
@@ -174,6 +175,21 @@
   const ORIGEN = { devolucion: 'Desde la devolución', escribir: 'Desde Escribir', practica: 'Desde la práctica' };
   const waLink = () => 'https://wa.me/' + WHATSAPP_NUMERO + '?text=' + encodeURIComponent('Hola Margaret, soy Julián, de la mentoría. ');
 
+  /* ---------- Instalar en el teléfono ---------- */
+  const UA = navigator.userAgent;
+  const ANDROID = /Android/i.test(UA), IOS = /iPhone|iPad|iPod/i.test(UA);
+  const EN_OTRA_APP = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\/|; wv\)|GSA\//i.test(UA);
+  const INSTALADA = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let promptInstalar = null;
+  function instalar(oscuro) {
+    if (INSTALADA() || (!ANDROID && !IOS && !promptInstalar)) return '';
+    const caja = (txt) => '<p class="msg"' + (oscuro ? ' style="background:#2C2D55"' : '') + '>' + txt + '</p>';
+    if (promptInstalar) return '<button class="btn btn-full" type="button" data-act="instalar" style="background:#606C38">' + ico('descarga') + 'Instalar la app en este teléfono</button>';
+    if (EN_OTRA_APP) return caja('<strong>Estás viéndola dentro de otra app.</strong> Para instalarla, copia el enlace y ábrelo en Chrome (Android) o Safari (iPhone).');
+    if (IOS) return caja('<strong>Para instalarla:</strong> en Safari, toca Compartir (el cuadrado con la flecha) y elige «Agregar a pantalla de inicio».');
+    return caja('<strong>Para instalarla:</strong> en Chrome, toca ⋮ (arriba o abajo a la derecha) y elige «Instalar app». En Samsung Internet, toca ≡ abajo y elige «Agregar página a» → «Pantalla de inicio».');
+  }
+
   /* ---------- Pantallas ---------- */
   function vEntrar() {
     return '<main class="app dark"><div class="body" style="justify-content:space-between;gap:28px;padding:calc(env(safe-area-inset-top) + 48px) 28px calc(env(safe-area-inset-bottom) + 28px)">' +
@@ -185,7 +201,7 @@
       '<form id="f-entrar" style="display:flex;flex-direction:column;gap:16px" novalidate>' +
       '<div><label class="lbl" for="correo">Correo</label><input class="field" id="correo" type="email" autocomplete="off" placeholder="El que usaste al inscribirte"></div>' +
       '<div><label class="lbl" for="codigo">Código de acceso</label><input class="field" id="codigo" inputmode="numeric" autocomplete="off" placeholder="El que recibiste al empezar"></div>' +
-      '<button class="btn btn-full" type="submit">Entrar</button>' +
+      '<button class="btn btn-full" type="submit">Entrar</button>' + instalar(true) +
       '<p class="p small soft">Versión de prueba: sirve cualquier correo y código, y no se guardan. Lo que escribas dentro no sale de este aparato.</p>' +
       '<button class="link" type="button" data-act="como-margaret" style="align-self:center">Entrar como Margaret</button>' +
       '</form></div></main>';
@@ -201,6 +217,7 @@
       '<p class="h2" style="font-size:20px">' + fLarga(SESION) + ' · 19:00</p><p class="p soft small">Por Meet. El enlace aparece aquí 10 minutos antes.</p></div></header>' +
       '<div class="body">' +
       (PERSISTE ? '' : '<p class="msg">En esta vista, lo que escribes se borra al cerrarla. Instalada en el teléfono, queda guardado.</p>') +
+      instalar(false) +
       '<p class="eb">Lo que toca ahora</p>' +
       '<section class="card" style="gap:12px"><div><p class="p soft small">Sesión 6</p><h2 class="h2">Lo que sientes</h2></div>' +
       '<div style="display:flex;flex-direction:column;gap:8px">' +
@@ -521,6 +538,9 @@
   }
   const ir = (r) => { if (location.hash === '#' + r) render(true); else location.hash = r; };
   window.addEventListener('hashchange', () => { ui = {}; render(true); });
+  const escribiendo = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName); };
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); promptInstalar = e; if (!escribiendo()) render(false); });
+  window.addEventListener('appinstalled', () => { promptInstalar = null; if (!escribiendo()) render(false); });
 
   /* ---------- Acciones ---------- */
   let timerConfirmar = null, timerGuardar = null;
@@ -530,6 +550,11 @@
     reiniciar: () => {
       if (!ui.confirmar) { ui.confirmar = true; render(false); clearTimeout(timerConfirmar); timerConfirmar = setTimeout(() => { if (ui.confirmar) { ui.confirmar = false; render(false); } }, 5000); return; }
       S = inicial(); guardar(); ui = {}; ir('entrar');
+    },
+    instalar: () => {
+      if (!promptInstalar) return;
+      const p = promptInstalar; promptInstalar = null;
+      p.prompt(); p.userChoice.finally(() => render(false));
     },
     video: () => { ui.video = true; render(false); },
     grab: (el) => { ui.grab = Number(el.dataset.i); render(false); },
