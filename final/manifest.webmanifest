@@ -1,0 +1,18 @@
+{
+  "name": "Mi camino 2 (prueba completa)",
+  "short_name": "Mi camino 2",
+  "description": "La app de la mentoría de Mi Mundo Interno.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#2C2D55",
+  "theme_color": "#2C2D55",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
