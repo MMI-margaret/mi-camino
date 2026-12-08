@@ -27,7 +27,7 @@ async function datos() {
     const abiertas = new Set(aps.map((a) => a.sesion_id));
     const siguiente = sesionesPub.find((s) => s.publicada && !abiertas.has(s.id)) || null;
     const ultima = [].concat(de('vistos', pid).map((x) => x.visto_at), de('respuestas', pid).map((x) => x.actualizada_at),
-      de('registros', pid).map((x) => x.fecha + 'T12:00:00'), de('notas', pid).map((x) => x.creada_at)).sort().pop() || null;
+      de('registros', pid).map((x) => x.fecha + 'T12:00:00'), de('notas', pid).map((x) => x.creada_at), de('bitacora', pid).map((x) => x.creada_at)).sort().pop() || null;
     return { p, aps, actual, siguiente, ultima, abiertas };
   };
   return { db, P, S, T, V, de, persona, sesionesPub };
@@ -50,6 +50,14 @@ RUTAS.hoy = async () => {
     pend.push(tarjeta(D.P[r.persona_id], 'llegó ' + cuando(r.enviada_at), 'Tarea nueva: <strong>' + esc(t ? t.titulo : 'tarea') + '</strong>.',
       '<a class="btn btn-s" href="#leer/' + r.id + '">Leer la tarea</a>', true));
   });
+  // 1b. Bitácora por responder (una sola tarjeta: la bandeja)
+  const porResponder = bitacoraPendiente(db, D.P);
+  if (porResponder.length) {
+    const vieja = porResponder[0], nombres = [...new Set(porResponder.map((b) => primerNombre(D.P[b.persona_id].nombre)))];
+    pend.push('<section class="card card-sage" style="gap:8px"><div class="row between"><span class="h3">Bitácora</span><span class="small soft">la más antigua, ' + esc(cuando(vieja.creada_at)) + '</span></div>' +
+      '<p class="p small">' + (porResponder.length === 1 ? '1 entrada por responder' : porResponder.length + ' entradas por responder') + ': ' + esc(nombres.join(', ')) + '.</p>' +
+      '<div class="row wrap" style="gap:8px"><a class="btn btn-s" href="#bitacora">Abrir la bandeja</a></div></section>');
+  }
   // 2. Sesiones que ya pasaron y no están marcadas como hechas
   db.aperturas.filter((a) => !a.trabajada_at && a.fecha_sesion && new Date(a.fecha_sesion).getTime() + 2 * 3600e3 < Date.now() && D.P[a.persona_id]).forEach((a) => {
     pend.push(tarjeta(D.P[a.persona_id], 'sesión ' + cuando(a.fecha_sesion), '¿Ya fue la sesión ' + esc(nombreSesion(D.S[a.sesion_id])) + '?',
@@ -183,6 +191,12 @@ RUTAS.persona = async (pid) => {
     notas.slice(0, 12).map((n) => '<div class="qa"><p class="a p"' + (n.vista_at ? '' : ' style="background:#D3D3B0"') + '>' + esc(n.texto) + '</p><p class="small soft p">' + fCorta(n.creada_at) + (n.vista_at ? ' · vista' : ' · nueva') + '</p></div>').join('') +
     (notasNuevas.length ? '<button class="btn btn-line btn-s" style="align-self:flex-start" data-act="notas-vistas" data-p="' + p.id + '">Marcar como vistas</button>' : '') + '</section>' : vacio('No ha dejado nada.')) : '';
 
+  /* Su bitácora */
+  const bits = D.de('bitacora', pid).sort((a, b) => b.creada_at.localeCompare(a.creada_at));
+  const suBitacora = p.rol === 'mentorado' ? '<p class="eb" id="su-bitacora" style="margin-top:4px">Su bitácora</p>' + (bits.length ? '<section class="card list">' +
+    bits.slice(0, 6).map((b) => fila('bitacora-responder/' + b.id, '<span class="small soft" style="width:54px">' + esc(fCorta(b.creada_at)) + '</span>',
+      esc(recorte(b.texto, 70)), estadoBit(b).txt, estadoBit(b).pendiente ? pill('Por responder') : '')).join('') + '</section>' : vacio('Todavía no escribe en su bitácora.')) : '';
+
   /* Su camino completo */
   const camino = p.rol === 'mentorado' ? '<p class="eb" style="margin-top:4px">Su camino</p><section class="card list">' + D.sesionesPub.map((s) => {
     const a = apPor[s.id];
@@ -218,7 +232,7 @@ RUTAS.persona = async (pid) => {
   return '<div class="app"><header class="top slim" style="gap:8px">' + atras('personas', 'Personas') +
     '<div class="row"><span class="avatar">' + esc(iniciales(p.nombre)) + '</span><div class="grow"><h1 class="h1" style="font-size:26px">' + esc(p.nombre) + '</h1>' +
     '<p class="p small soft">' + (p.rol === 'profesional' ? 'Profesional' : 'Mentoría') + ' · desde el ' + fCorta(p.inicio) + '</p></div>' + (est !== 'activa' ? pill(cap(est), 'pill-arena') : '') + '</div></header>' +
-    '<div class="body" style="padding-top:4px;gap:12px">' + ahora + paraSesion + camino + cuenta + '</div>' + tabs('personas') + '</div>';
+    '<div class="body" style="padding-top:4px;gap:12px">' + ahora + suBitacora + paraSesion + camino + cuenta + '</div>' + tabs('personas') + '</div>';
 };
 TITULOS.persona = 'Persona';
 
@@ -308,6 +322,78 @@ FORM.persona = async (d) => {
 };
 
 /* ---------- Leer una tarea ---------- */
+/* =====================================================================================
+   Bitácora: la bandeja (lo que falta responder, del más antiguo al más nuevo) y la respuesta
+   ===================================================================================== */
+const recorte = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+function bitacoraPendiente(db, P) {
+  return (db.bitacora || []).filter((b) => !b.vista_at && !b.respuesta && !b.para_sesion && P[b.persona_id] && P[b.persona_id].estado !== 'cerrada')
+    .sort((a, b) => a.creada_at.localeCompare(b.creada_at));
+}
+function estadoBit(b) {
+  if (b.respuesta) return { txt: 'Respondida el ' + fCorta(b.respondida_at) + (b.respuesta_leida_at ? ' · la leyó' : ' · sin leer') + (b.para_sesion ? ' · y para la sesión' : '') };
+  if (b.para_sesion) return { txt: 'Para la sesión' };
+  if (b.vista_at) return { txt: 'Leída, sin responder' };
+  return { txt: 'Escrita ' + cuando(b.creada_at), pendiente: true };
+}
+RUTAS.bitacora = async () => {
+  const D = await datos(), db = D.db, pend = bitacoraPendiente(db, D.P);
+  const recientes = (db.bitacora || []).filter((b) => (b.respuesta || b.para_sesion) && D.P[b.persona_id]).sort((a, b) => (b.respondida_at || b.vista_at || '').localeCompare(a.respondida_at || a.vista_at || '')).slice(0, 10);
+  const tarjeta = (b) => { const p = D.P[b.persona_id];
+    return '<section class="card" style="gap:8px"><div class="row between"><a class="h3 link-plano" href="#persona/' + p.id + '#su-bitacora">' + esc(p.nombre) + '</a><span class="small soft">' + esc(cuando(b.creada_at)) + '</span></div>' +
+      '<p class="p" style="white-space:pre-wrap">' + esc(recorte(b.texto, 400)) + '</p>' +
+      '<div class="row wrap" style="gap:8px"><a class="btn btn-s" href="#bitacora-responder/' + b.id + '">Responder</a>' +
+      '<button class="btn btn-line btn-s" data-act="bit" data-a="sesion" data-id="' + b.id + '">Lo vemos en la sesión</button>' +
+      '<button class="btn btn-line btn-s" data-act="bit" data-a="vista" data-id="' + b.id + '">Leída</button></div></section>'; };
+  return '<div class="app"><header class="top slim" style="gap:8px">' + atras('hoy', 'Hoy') + '<p class="eb">Bitácora</p><h1 class="h1" style="font-size:28px">' +
+    (pend.length ? (pend.length === 1 ? '1 por responder' : pend.length + ' por responder') : 'Todo respondido') + '</h1>' +
+    '<p class="p small soft">De la más antigua a la más nueva. Responde por escrito o deja la entrada para la sesión: la persona ve las dos cosas.</p></header>' +
+    '<div class="body" style="padding-top:4px;gap:12px">' + (pend.length ? pend.map(tarjeta).join('') : vacio('No queda nada por responder.')) +
+    (recientes.length ? '<p class="eb" style="margin-top:6px">Respondidas hace poco</p><section class="card list">' + recientes.map((b) =>
+      fila('bitacora-responder/' + b.id, '<span class="avatar avatar-s">' + esc(iniciales(D.P[b.persona_id].nombre)) + '</span>', esc(recorte(b.texto, 60)), esc(D.P[b.persona_id].nombre) + ' · ' + estadoBit(b).txt)).join('') + '</section>' : '') +
+    '</div>' + tabs('hoy') + '</div>';
+};
+TITULOS.bitacora = 'Bitácora';
+ACT.bit = async (el) => {
+  const a = el.dataset.a;
+  try { await api.panel.bitacora(el.dataset.id, a); avisar(a === 'sesion' ? 'Queda para la sesión. La persona lo ve en su bitácora.' : a === 'quitar-sesion' ? 'Ya no queda marcada para la sesión.' : 'Marcada como leída.'); }
+  catch (e) { avisar(mensajeError(e), 'error'); }
+  await app.render(false);
+};
+RUTAS['bitacora-responder'] = async (id) => {
+  const D = await datos(), b = (D.db.bitacora || []).find((x) => x.id === id);
+  if (!b || !D.P[b.persona_id]) return '<div class="app"><header class="top slim">' + atras('bitacora', 'Bitácora') + '<h1 class="h1">Esta entrada ya no existe</h1></header></div>';
+  const p = D.P[b.persona_id];
+  const antes = D.de('bitacora', p.id).filter((x) => x.creada_at < b.creada_at).sort((x, y) => y.creada_at.localeCompare(x.creada_at)).slice(0, 5);
+  return '<div class="app"><header class="top slim" style="gap:8px">' + atras('bitacora', 'Bitácora') + '<p class="eb">Bitácora · ' + esc(p.nombre) + '</p>' +
+    '<p class="small soft">' + esc(cap(fLarga(b.creada_at))) + ' · ' + hora(b.creada_at) + '</p></header>' +
+    '<div class="body" style="padding-top:4px;gap:12px"><article class="card" style="gap:8px"><p class="p" style="white-space:pre-wrap">' + esc(b.texto) + '</p>' +
+    '<p class="small soft">' + estadoBit(b).txt + '</p></article>' +
+    '<form data-form="bitacora" class="card" style="gap:10px"><input type="hidden" name="id" value="' + b.id + '"><input type="hidden" name="tenia" value="' + (b.respuesta ? '1' : '') + '">' +
+    '<label class="lbl" for="b-resp" style="margin:0">' + (b.respuesta ? 'Tu respuesta (puedes cambiarla)' : 'Tu respuesta') + '</label>' +
+    '<textarea class="field area" id="b-resp" name="respuesta" style="min-height:130px" maxlength="4000" placeholder="Lo que le quieres decir">' + esc(b.respuesta || '') + '</textarea>' +
+    '<button class="btn btn-full" type="submit" value="responder">' + (b.respuesta ? 'Guardar el cambio' : 'Responder') + '</button>' +
+    '<p class="p small soft">La persona la ve en su bitácora y en Inicio. Nadie más la ve.</p></form>' +
+    '<section class="card" style="gap:8px"><div class="row wrap" style="gap:8px">' +
+    (b.para_sesion ? '<button class="btn btn-line btn-s" data-act="bit" data-a="quitar-sesion" data-id="' + b.id + '">Quitar «para la sesión»</button>'
+      : '<button class="btn btn-line btn-s" data-act="bit" data-a="sesion" data-id="' + b.id + '">Lo vemos en la sesión</button>') +
+    (!b.vista_at ? '<button class="btn btn-line btn-s" data-act="bit" data-a="vista" data-id="' + b.id + '">Leída, sin responder</button>' : '') + '</div></section>' +
+    (antes.length ? '<details class="card"><summary>Lo anterior de su bitácora</summary><div class="stack" style="gap:10px">' + antes.map((x) =>
+      '<div class="qa"><p class="small soft p">' + fCorta(x.creada_at) + '</p><p class="a p">' + esc(x.texto) + '</p>' + (x.respuesta ? '<p class="p small" style="white-space:pre-wrap"><strong>Tú:</strong> ' + esc(x.respuesta) + '</p>' : '') + '</div>').join('') +
+      '</div></details>' : '') +
+    '<a class="link" href="#persona/' + p.id + '">Ver el camino de ' + esc(primerNombre(p.nombre)) + ico('flecha', 'width:16px;height:16px') + '</a>' +
+    '</div>' + tabs('hoy') + '</div>';
+};
+TITULOS['bitacora-responder'] = 'Responder en la bitácora';
+FORM.bitacora = async (d) => {
+  if (!String(d.respuesta || '').trim() && !d.tenia) { avisar('Escribe la respuesta antes de enviarla.', 'error'); return; }
+  try {
+    const x = await api.panel.bitacora(d.id, 'responder', d.respuesta);
+    avisar(x && x.respuesta ? 'Respuesta guardada. Ya la puede leer.' : 'Respuesta borrada.');
+    app.ir('bitacora', true);
+  } catch (e) { avisar(mensajeError(e), 'error'); }
+};
+
 RUTAS.leer = async (rid) => {
   const D = await datos(), r = D.db.respuestas.find((x) => x.id === rid);
   if (!r) return RUTAS.hoy();
@@ -509,4 +595,4 @@ ACT['borrar-tarea'] = async (el) => {
 RUTAS.ajustes = async () => vCuenta(tabs('ajustes'));
 TITULOS.ajustes = 'Tu cuenta';
 
-export const RUTAS_PANEL = ['hoy', 'personas', 'persona', 'persona-nueva', 'persona-editar', 'leer', 'devolucion-editar', 'programa', 'programa-sesion', 'tarea-ver', 'tarea-editar', 'ajustes'];
+export const RUTAS_PANEL = ['hoy', 'bitacora', 'bitacora-responder', 'personas', 'persona', 'persona-nueva', 'persona-editar', 'leer', 'devolucion-editar', 'programa', 'programa-sesion', 'tarea-ver', 'tarea-editar', 'ajustes'];

@@ -155,8 +155,9 @@ function listaPasos(pasos) {
    ===================================================================================== */
 RUTAS.inicio = async () => {
   const { camino, actual, sesion, contenido } = await cargarActual();
-  const [devs, notas] = await Promise.all([api.misDevoluciones(), api.misNotas()]);
+  const [devs, notas, bit] = await Promise.all([api.misDevoluciones(), api.misNotas(), api.miBitacora()]);
   const regs = contenido && contenido.practica ? await api.registros(contenido.practica.id) : [];
+  const respuestasNuevas = bit.filter((b) => b.respondida_at && !b.respuesta_leida_at).length;
   const nueva = devs.find((d) => !d.leida_at);
   const pendientesSesion = notas.filter((x) => !x.vista_at).length;
   const yo = estado.yo;
@@ -188,6 +189,8 @@ RUTAS.inicio = async () => {
     '<div class="body">' + aviso() + instalar(false) + ahora +
     (nueva ? '<a class="card" href="#devolucion/' + nueva.id + '" style="flex-direction:row;align-items:center;gap:12px"><span class="avatar">MG</span>' +
       '<span class="grow"><span class="h3 block">Margaret te escribió</span><span class="small soft block">Devolución de la sesión ' + esc(sesionDeDev(camino, nueva)) + '</span></span>' + pill('Nueva') + '</a>' : '') +
+    (respuestasNuevas ? '<a class="card" href="#escribir" style="flex-direction:row;align-items:center;gap:12px"><span class="avatar">MG</span>' +
+      '<span class="grow"><span class="h3 block">Margaret respondió en tu bitácora</span><span class="small soft block">' + (respuestasNuevas === 1 ? '1 respuesta nueva' : respuestasNuevas + ' respuestas nuevas') + '</span></span>' + pill('Nueva') + '</a>' : '') +
     (pendientesSesion ? '<a class="card" href="#escribir" style="flex-direction:row;align-items:center;gap:12px">' + ico('bandeja', 'color:#4C5629') +
       '<span class="grow"><span class="h3 block">Para tu próxima sesión</span><span class="small soft block">' + (pendientesSesion === 1 ? '1 cosa guardada' : pendientesSesion + ' cosas guardadas') + '</span></span>' + ico('flecha') + '</a>' : '') +
     (devs.length && !nueva ? '<a class="card" href="#devoluciones" style="flex-direction:row;align-items:center;gap:12px">' + ico('libro', 'color:#4C5629') +
@@ -478,36 +481,75 @@ ACT.nota = async (el) => {
 };
 
 /* =====================================================================================
-   Escribir
+   Escribir: la bitácora (lo que la persona escribe cuando quiere) y lo que guardó para la sesión
    ===================================================================================== */
-const ORIGEN = { devolucion: 'Desde la devolución', escribir: 'Desde Escribir', practica: 'Desde la práctica' };
+const diasBitacora = () => CONFIG.bitacoraDias || 'durante la semana';
+const entradaMuro = (e, nuevas) => {
+  const x = e.x;
+  if (e.t === 'n') {
+    return '<article class="card" style="gap:8px"><p class="small soft">' + fCorta(x.creada_at) + ' · ' + hora(x.creada_at) + ' · Para la sesión</p>' +
+      '<p class="p" style="white-space:pre-wrap">' + esc(x.texto) + '</p>' +
+      (x.vista_at ? '<p class="small soft">Margaret la leyó. La ven en la sesión.</p>'
+        : '<div class="row between"><span class="small soft">Guardada para la sesión</span><button class="link" style="font-size:13px" data-act="quitar-nota" data-id="' + esc(x.id) + '">Quitar</button></div>') + '</article>';
+  }
+  let pie;
+  if (x.respuesta) {
+    pie = '<div class="stack" style="gap:6px;padding-top:4px"><div class="row" style="gap:8px"><span class="avatar avatar-s" aria-hidden="true">MG</span>' +
+      '<span class="small grow"><strong>Margaret</strong> · ' + fCorta(x.respondida_at) + '</span>' + (nuevas.has(x.id) ? pill('Nueva') : '') + '</div>' +
+      '<p class="p resp-bit">' + esc(x.respuesta) + '</p></div>' + (x.para_sesion ? pill('Y lo ven en la sesión') : '');
+  } else if (x.para_sesion) pie = pill('Lo ven en la sesión');
+  else if (x.vista_at) pie = '<p class="small soft">Margaret la leyó.</p>';
+  else pie = '<div class="row between"><span class="small soft">Margaret todavía no la lee</span><button class="link" style="font-size:13px" data-act="quitar-bit" data-id="' + esc(x.id) + '">' + textoConfirmar('bit-' + x.id, 'Quitar', '¿Quitar? Toca otra vez') + '</button></div>';
+  return '<article class="card" style="gap:8px"><p class="small soft">' + fCorta(x.creada_at) + ' · ' + hora(x.creada_at) + '</p>' +
+    '<p class="p" style="white-space:pre-wrap">' + esc(x.texto) + '</p>' + pie + '</article>';
+};
 RUTAS.escribir = async () => {
-  const notas = await api.misNotas(), u = ui();
-  const opcion = (t, icono, titulo, sub) => '<button class="card' + (u.tipo === t ? ' card-sage' : '') + '" style="flex-direction:row;align-items:flex-start;gap:12px" aria-pressed="' + (u.tipo === t) + '" data-act="tipo" data-t="' + t + '">' +
-    ico(icono, 'color:#4C5629;margin-top:2px') + '<span class="grow"><span class="h3 block">' + titulo + '</span><span class="small soft block">' + sub + '</span></span></button>';
-  const pend = notas.filter((x) => !x.vista_at), vistas = notas.filter((x) => x.vista_at).slice(0, 5);
-  return '<div class="app"><header class="top" style="padding-bottom:12px"><p class="eb">Escribirle a Margaret</p><h1 class="h1" style="font-size:28px">¿Qué quieres contarle?</h1></header>' +
+  const [bit, notas] = await Promise.all([api.miBitacora(), api.misNotas()]);
+  const u = ui(); if (!u.destino) u.destino = 'bitacora';
+  const nuevas = new Set(bit.filter((b) => b.respondida_at && !b.respuesta_leida_at).map((b) => b.id));
+  if (nuevas.size) api.leerRespuestasBitacora().catch(() => {});
+  const muro = bit.map((x) => ({ t: 'b', f: x.creada_at, x })).concat(notas.map((x) => ({ t: 'n', f: x.creada_at, x }))).sort((a, b) => b.f.localeCompare(a.f));
+  const dest = (v, txt) => '<button class="chip chip-s' + (u.destino === v ? ' chip-on' : '') + '" aria-pressed="' + (u.destino === v) + '" data-act="destino" data-v="' + v + '">' + txt + '</button>';
+  const caja = puedeEscribir()
+    ? '<section class="card" style="gap:12px"><label class="h3" for="bit-texto">Escribe lo que quieras</label>' +
+      '<p class="p small soft" style="margin-top:-6px">Un pensamiento, una duda, algo que notaste. Queda con fecha.</p>' +
+      '<textarea class="field area" id="bit-texto" style="min-height:110px" maxlength="4000" placeholder="Lo que quieras contarle"></textarea>' +
+      '<p class="small" id="g-dest" style="font-weight:600">¿Cómo prefieres verlo?</p><div class="chips" role="group" aria-labelledby="g-dest">' +
+      dest('bitacora', 'Que me responda por escrito') + dest('sesion', 'Lo vemos en la sesión') + '</div>' +
+      '<button class="btn btn-full" data-act="guardar-bit">Guardar</button></section>'
+    : aviso();
+  return '<div class="app"><header class="top" style="padding-bottom:12px"><p class="eb">Escribirle a Margaret</p><h1 class="h1" style="font-size:28px">Tu bitácora</h1>' +
+    '<p class="p small soft">Solo la ven tú y Margaret.</p></header>' +
     '<div class="body" style="padding-top:6px;gap:12px">' +
-    '<section class="card card-dark" style="gap:10px"><div class="row" style="align-items:flex-start">' + ico('reloj', 'color:#B4BE92') + '<p class="p small">Margaret responde <strong>' + esc(CONFIG.horario) + '</strong>.</p></div>' +
-    '<div class="row" style="align-items:flex-start">' + ico('alerta', 'color:#B4BE92') + '<p class="p small">No es un canal de urgencias. Si estás en crisis, llama al <strong>*4141</strong> o al <strong>131</strong>.</p></div></section>' +
-    '<p class="eb" style="margin-top:4px">Elige qué es</p>' +
-    opcion('corto', 'msg', 'Un mensaje corto', 'Avisar que llegas tarde, cambiar una hora, una duda breve.') +
-    (u.tipo === 'corto' ? '<a class="btn btn-full" href="' + waLink() + '" target="_blank" rel="noopener">Seguir por WhatsApp</a>' +
-      '<p class="p small soft">Se abre WhatsApp con un saludo listo.' + (CONFIG.whatsapp ? '' : ' Todavía no está el número: WhatsApp te pedirá elegir el contacto.') + '</p>' : '') +
-    opcion('sesion', 'cal', 'Algo para ver en la sesión', 'Algo que te pasó, una pregunta de la tarea, algo que quieres trabajar.') +
-    (u.tipo === 'sesion' ? (puedeEscribir() ? cajaNota('nota-esc', 'escribir', 'Para tu próxima sesión', '') : aviso()) : '') +
-    '<p class="p small soft">Si dudas, guárdalo para la sesión: ahí hay tiempo para mirarlo bien.</p>' +
-    '<p class="eb" style="margin-top:8px">Lo que llevas a tu próxima sesión</p>' +
-    (pend.length ? '<div class="card list">' + pend.map((x) => '<div class="li" style="align-items:flex-start;padding:10px 0"><span class="grow"><span class="p block" style="white-space:pre-wrap">' + esc(x.texto) + '</span>' +
-      '<span class="small soft block">' + (ORIGEN[x.origen] || '') + ' · ' + fCorta(x.creada_at) + '</span></span>' +
-      '<button class="link" style="font-size:13px" data-act="quitar-nota" data-id="' + esc(x.id) + '">Quitar</button></div>').join('') + '</div>' : vacio('Todavía no guardas nada para la sesión.')) +
-    (vistas.length ? '<details class="card"><summary>Lo que Margaret ya leyó</summary><div class="stack" style="gap:8px">' + vistas.map((x) =>
-      '<div class="qa"><p class="a p">' + esc(x.texto) + '</p><p class="small soft p">' + fCorta(x.creada_at) + ' · leído</p></div>').join('') + '</div></details>' : '') +
+    '<section class="card card-dark" style="gap:10px"><div class="row" style="align-items:flex-start">' + ico('reloj', 'color:#B4BE92') +
+    '<p class="p small">Margaret lee tu bitácora y responde <strong>' + esc(diasBitacora()) + '</strong>: por escrito, o te dice que lo ven en la sesión.</p></div>' +
+    '<div class="row" style="align-items:flex-start">' + ico('alerta', 'color:#B4BE92') + '<p class="p small">No es un canal de urgencias. Si estás en crisis, llama al <strong>*4141</strong> o al <strong>131</strong>.</p></div>' +
+    '<div class="row" style="align-items:flex-start">' + ico('msg', 'color:#B4BE92') + '<p class="p small">Para cambiar una hora o avisar que llegas tarde: <a href="' + waLink() + '" target="_blank" rel="noopener" style="color:#EFE6D6">WhatsApp</a>.</p></div></section>' +
+    caja +
+    '<p class="eb" style="margin-top:8px">Lo que has escrito</p>' +
+    (muro.length ? muro.slice(0, 40).map((e) => entradaMuro(e, nuevas)).join('') : vacio('Todavía no escribes nada. Lo que escribas aparece aquí, con la fecha.')) +
     '</div>' + tabs('escribir') + '</div>';
 };
-TITULOS.escribir = 'Escribir';
-ACT.tipo = async (el) => { ui().tipo = ui().tipo === el.dataset.t ? null : el.dataset.t; await app.render(false); };
+TITULOS.escribir = 'Tu bitácora';
+ACT.destino = async (el) => {
+  ui().destino = el.dataset.v;
+  el.parentNode.querySelectorAll('.chip').forEach((c) => { const on = c === el; c.classList.toggle('chip-on', on); c.setAttribute('aria-pressed', String(on)); });
+};
+ACT['guardar-bit'] = async () => {
+  const ta = document.getElementById('bit-texto'); const v = ta ? ta.value.trim() : '';
+  if (!v) { if (ta) ta.focus(); return; }
+  try {
+    if (ui().destino === 'sesion') { await api.agregarNota(v, 'escribir'); avisar('Guardado para la sesión.'); }
+    else { await api.escribirBitacora(v); avisar('Guardado en tu bitácora.'); }
+  } catch (e) { avisar(mensajeError(e), 'error'); return; }
+  await app.render(false);
+};
 ACT['quitar-nota'] = async (el) => { try { await api.quitarNota(el.dataset.id); } catch (e) { avisar(mensajeError(e), 'error'); } await app.render(false); };
+ACT['quitar-bit'] = async (el) => {
+  if (!confirmar('bit-' + el.dataset.id)) return;
+  try { await api.quitarBitacora(el.dataset.id); avisar('Quitada.'); } catch (e) { avisar(mensajeError(e), 'error'); }
+  await app.render(false);
+};
 
 /* =====================================================================================
    Cuenta (las dos caras)

@@ -1,6 +1,6 @@
 /* Mi camino: guarda los archivos de la app para que abra sin conexión.
    Nunca guarda respuestas de la base de datos (Supabase) ni videos: solo los archivos de la app. */
-const CACHE = 'mi-camino-final-v1';
+const CACHE = 'mi-camino-final-v2';
 const ARCHIVOS = ['./', 'index.html', 'app.css', 'config.js', 'manifest.webmanifest',
   'js/main.js', 'js/comun.js', 'js/api.js', 'js/util.js', 'js/tareas.js', 'js/mentorado.js', 'js/panel.js', 'js/demo.js', 'js/demo-contenido.js', 'js/nube.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png'];

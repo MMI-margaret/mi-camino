@@ -15,6 +15,6 @@ export default {
   // WhatsApp de la consulta, con código de país y sin «+», por ejemplo 569XXXXXXXX. Vacío: abre WhatsApp sin destinatario.
   whatsapp: '',
 
-  // Horario que se muestra en «Escribirle a Margaret».
-  horario: 'de lunes a viernes, en horario laboral'
+  // Cuándo responde Margaret la bitácora, tal como lo lee la persona. Por decidir; ejemplo: 'los martes y los viernes'.
+  bitacoraDias: 'durante la semana'
 };

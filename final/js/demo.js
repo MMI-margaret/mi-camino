@@ -23,7 +23,7 @@ const copia = (x) => JSON.parse(JSON.stringify(x));
 
 /* ---------- Datos iniciales de la prueba ---------- */
 function sembrar() {
-  const d = { personas: [], sesiones: [], videos: [], tareas: [], practicas: [], aperturas: [], vistos: [], respuestas: [], registros: [], devoluciones: [], notas: [] };
+  const d = { personas: [], sesiones: [], videos: [], tareas: [], practicas: [], aperturas: [], vistos: [], respuestas: [], registros: [], devoluciones: [], notas: [], bitacora: [] };
   PROGRAMA.forEach((s, i) => {
     const sid = 's' + (i + 1);
     d.sesiones.push({ id: sid, orden: i + 1, titulo: s.titulo, descripcion: s.descripcion, traer: s.traer, publicada: true });
@@ -83,11 +83,26 @@ function sembrar() {
   trabajada('i', 1, -26); abrir('i', 4, -12);
   // Rodrigo: cuenta cerrada.
   [[1, -190], [2, -176]].forEach((x) => trabajada('r', x[0], x[1]));
+  sembrarBitacora(d);
   return d;
+}
+
+/* Bitácora de ejemplo: una respuesta nueva para Julián, dos entradas por responder y una que quedó para la sesión. */
+function sembrarBitacora(d) {
+  const b = (pid, texto, dias, h, extra) => d.bitacora.push(Object.assign({ id: nid('b'), persona_id: pid, texto, creada_at: at(dias, h), vista_at: null,
+    respuesta: null, respondida_at: null, para_sesion: false, respuesta_leida_at: null }, extra || {}));
+  b('uj', 'Hoy me di cuenta de que cuando mi hijo no me responde, me enojo antes de saber qué le pasa.', -6, 22,
+    { vista_at: at(-5, 10), respuesta_leida_at: at(-5, 20), respuesta: 'Qué buena observación. Fíjate en lo que pasa en tu cuerpo justo antes del enojo: eso lo miramos en la sesión.', respondida_at: at(-5, 10) });
+  b('uj', 'Esta semana me costó mucho hacer la práctica. ¿Está bien si la hago solo algunos días?', -2, 23,
+    { vista_at: at(-1, 11), respuesta: 'Está bien. Lo importante no es hacerla todos los días, sino notar qué pasa los días que no la haces.', respondida_at: at(-1, 11) });
+  b('ua', 'No sé si es normal sentirme peor después de la última sesión.', -3, 21, { vista_at: at(-2, 9), para_sesion: true });
+  b('ui', 'Llevo días sin poder ver los videos. Siento que me quedé atrás.', -5, 8);
+  b('us', 'Anoche soñé con mi papá. Me desperté con una sensación rara que me duró toda la mañana.', -1, 7);
 }
 
 let db = leer();
 if (!db || !db.personas) { db = sembrar(); escribir(); }
+if (!db.bitacora) { db.bitacora = []; sembrarBitacora(db); escribir(); }
 
 /* ---------- Reglas (las mismas de esquema.sql) ---------- */
 const yo = () => db.personas.find((p) => p.id === leerYo()) || null;
@@ -203,6 +218,29 @@ export async function quitarNota(id) {
   db.notas = db.notas.filter((m) => m.id !== id); escribir(); return listo(true);
 }
 
+/* ---------- Bitácora ---------- */
+const porCreada = (a, b) => b.creada_at.localeCompare(a.creada_at);
+export async function miBitacora() {
+  const p = activa(); if (!p) return listo([]);
+  return listo(db.bitacora.filter((x) => x.persona_id === p.id).sort(porCreada).slice(0, 60));
+}
+export async function escribirBitacora(texto) {
+  const p = exigirMentorado(); const t = String(texto || '').trim();
+  if (!t) negar('Escribe algo antes de guardar');
+  db.bitacora.push({ id: nid('b'), persona_id: p.id, texto: t.slice(0, 4000), creada_at: ahora(), vista_at: null, respuesta: null, respondida_at: null, para_sesion: false, respuesta_leida_at: null });
+  escribir(); return listo(true);
+}
+export async function quitarBitacora(id) {
+  const p = activa(); const x = db.bitacora.find((m) => m.id === id);
+  if (!x || !p || x.persona_id !== p.id || x.vista_at || x.respuesta || x.para_sesion) negar('Margaret ya la leyó: queda en tu bitácora');
+  db.bitacora = db.bitacora.filter((m) => m.id !== id); escribir(); return listo(true);
+}
+export async function leerRespuestasBitacora() {
+  const p = activa(); if (!p) return listo(true);
+  db.bitacora.forEach((x) => { if (x.persona_id === p.id && x.respondida_at && !x.respuesta_leida_at) x.respuesta_leida_at = ahora(); });
+  escribir(); return listo(true);
+}
+
 /* ---------- Panel de Margaret ---------- */
 export const panel = {
   async todo() { exigirProfesional(); return listo(db); },
@@ -229,7 +267,7 @@ export const panel = {
   async borrarPersona(id) {
     exigirProfesional(); if (id === leerYo()) negar('No puedes borrar tu propia cuenta');
     db.personas = db.personas.filter((p) => p.id !== id);
-    ['aperturas', 'vistos', 'respuestas', 'registros', 'devoluciones', 'notas'].forEach((t) => { db[t] = db[t].filter((x) => x.persona_id !== id); });
+    ['aperturas', 'vistos', 'respuestas', 'registros', 'devoluciones', 'notas', 'bitacora'].forEach((t) => { db[t] = db[t].filter((x) => x.persona_id !== id); });
     escribir(); return listo(true);
   },
   async enviarAcceso() { exigirProfesional(); return listo({ prueba: CODIGO }); },
@@ -237,7 +275,7 @@ export const panel = {
     exigirProfesional(); const p = db.personas.find((x) => x.id === id); if (!p) negar('No existe');
     const de = (t) => db[t].filter((x) => x.persona_id === id);
     return listo({ persona: p, aperturas: de('aperturas'), videos_vistos: de('vistos'), respuestas: de('respuestas'), practica: de('registros'),
-      devoluciones: de('devoluciones'), notas_para_la_sesion: de('notas'), exportado_at: ahora() });
+      devoluciones: de('devoluciones'), notas_para_la_sesion: de('notas'), bitacora: de('bitacora'), exportado_at: ahora() });
   },
   async abrirSesion(personaId, sesionId) {
     exigirProfesional();
@@ -265,6 +303,19 @@ export const panel = {
     x.actualizada_at = ahora(); escribir(); return listo(x);
   },
   async borrarDevolucion(id) { exigirProfesional(); db.devoluciones = db.devoluciones.filter((x) => x.id !== id); escribir(); return listo(true); },
+  /** Bitácora: responder (texto vacío borra la respuesta), dejar para la sesión o marcar leída. Lo que escribió la persona no se toca. */
+  async bitacora(id, accion, respuesta) {
+    exigirProfesional(); const x = db.bitacora.find((m) => m.id === id); if (!x) negar('No existe');
+    const t = ahora();
+    if (accion === 'responder') {
+      const r = String(respuesta || '').trim() || null;
+      if (r !== x.respuesta) { x.respuesta = r; x.respondida_at = r ? t : null; x.respuesta_leida_at = null; }
+      x.vista_at = x.vista_at || t;
+    } else if (accion === 'sesion') { x.para_sesion = true; x.vista_at = x.vista_at || t; }
+    else if (accion === 'quitar-sesion') { x.para_sesion = false; }
+    else if (accion === 'vista') { x.vista_at = x.vista_at || t; }
+    escribir(); return listo(x);
+  },
   async marcarNotasVistas(personaId) {
     exigirProfesional(); db.notas.forEach((x) => { if (x.persona_id === personaId && !x.vista_at) x.vista_at = ahora(); }); escribir(); return listo(true);
   },

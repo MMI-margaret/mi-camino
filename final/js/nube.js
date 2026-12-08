@@ -142,17 +142,32 @@ export async function quitarNota(id) {
   return true;
 }
 
+/* ---------- Bitácora ---------- */
+export async function miBitacora() { return q(sb.from('bitacora').select('*').eq('persona_id', miId()).order('creada_at', { ascending: false }).limit(60)); }
+export async function escribirBitacora(texto) {
+  const t = String(texto || '').trim(); if (!t) throw new Error('Escribe algo antes de guardar');
+  await q(sb.from('bitacora').insert({ persona_id: miId(), texto: t.slice(0, 4000) }));
+  return true;
+}
+export async function quitarBitacora(id) {
+  const filas = await q(sb.from('bitacora').delete().eq('id', id).select('id'));
+  if (!filas.length) throw new Error('Margaret ya la leyó: queda en tu bitácora');
+  return true;
+}
+export async function leerRespuestasBitacora() { await q(sb.rpc('leer_respuestas_bitacora')); return true; }
+
 /* ---------- Panel de Margaret ---------- */
 const TABLAS_PROGRAMA = ['sesiones', 'videos', 'tareas', 'practicas'];
 export const panel = {
   async todo() {
     const t = (n) => sb.from(n).select('*');
-    const [personas, sesiones, videos, tareas, practicas, aperturas, vistos, respuestas, registros, devoluciones, notas] = await Promise.all([
+    const [personas, sesiones, videos, tareas, practicas, aperturas, vistos, respuestas, registros, devoluciones, notas, bitacora] = await Promise.all([
       q(t('personas')), q(t('sesiones').order('orden')), q(t('videos').order('orden')), q(t('tareas').order('orden')), q(t('practicas')),
       q(t('aperturas')), q(t('vistos')), q(t('respuestas')), q(t('registros').gte('fecha', isoDia(mas(-60)))), q(t('devoluciones')),
-      q(t('notas').order('creada_at', { ascending: false }).limit(500))
+      q(t('notas').order('creada_at', { ascending: false }).limit(500)),
+      q(t('bitacora').order('creada_at', { ascending: false }).limit(1000))
     ]);
-    return { personas, sesiones, videos, tareas, practicas, aperturas, vistos, respuestas, registros, devoluciones, notas };
+    return { personas, sesiones, videos, tareas, practicas, aperturas, vistos, respuestas, registros, devoluciones, notas, bitacora };
   },
   async crearPersona(d) {
     return q(sb.from('personas').insert({ nombre: d.nombre, correo: String(d.correo).trim().toLowerCase(), telefono: d.telefono || null,
@@ -173,10 +188,10 @@ export const panel = {
   },
   async exportar(id) {
     const de = (n) => q(sb.from(n).select('*').eq('persona_id', id));
-    const [p, aperturas, vistos, respuestas, registros, devoluciones, notas] = await Promise.all([
+    const [p, aperturas, vistos, respuestas, registros, devoluciones, notas, bitacora] = await Promise.all([
       q(sb.from('personas').select('*').eq('id', id).single()), de('aperturas'), de('vistos'), de('respuestas'),
-      q(sb.from('registros').select('*').eq('persona_id', id)), de('devoluciones'), de('notas')]);
-    return { persona: p, aperturas, videos_vistos: vistos, respuestas, practica: registros, devoluciones, notas_para_la_sesion: notas, exportado_at: ahora() };
+      q(sb.from('registros').select('*').eq('persona_id', id)), de('devoluciones'), de('notas'), de('bitacora')]);
+    return { persona: p, aperturas, videos_vistos: vistos, respuestas, practica: registros, devoluciones, notas_para_la_sesion: notas, bitacora, exportado_at: ahora() };
   },
   async abrirSesion(personaId, sesionId) {
     try { return await q(sb.from('aperturas').insert({ persona_id: personaId, sesion_id: sesionId }).select().single()); }
@@ -199,6 +214,15 @@ export const panel = {
     return q(sb.from('devoluciones').insert(fila).select().single());
   },
   async borrarDevolucion(id) { await q(sb.from('devoluciones').delete().eq('id', id)); return true; },
+  /* Bitácora. La base de datos pone las fechas (respondida_at, vista_at) y no deja tocar lo que escribió la persona. */
+  async bitacora(id, accion, respuesta) {
+    const cambio = accion === 'responder' ? { respuesta: String(respuesta || '').trim() || null }
+      : accion === 'sesion' ? { para_sesion: true } : accion === 'quitar-sesion' ? { para_sesion: false } : { vista_at: ahora() };
+    let consulta = sb.from('bitacora').update(cambio).eq('id', id);
+    if (accion === 'vista') consulta = consulta.is('vista_at', null);
+    const filas = await q(consulta.select());
+    return filas[0] || null;
+  },
   async marcarNotasVistas(personaId) { await q(sb.from('notas').update({ vista_at: ahora() }).eq('persona_id', personaId).is('vista_at', null)); return true; },
   async guardar(tabla, fila) {
     if (!TABLAS_PROGRAMA.includes(tabla)) throw new Error('No tienes permiso para esto');
